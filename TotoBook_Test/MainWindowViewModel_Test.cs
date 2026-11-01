@@ -100,6 +100,245 @@ namespace TotoBook_Test
         }
 
         [Fact]
+        public void SearchText_入力ごとに名前を絞り込みクリアで全件に戻る()
+        {
+            var viewModel = new MainWindowViewModel();
+            var book1 = FileInfoViewModel.Dummy;
+            book1.Name = "book1";
+            book1.FileType = FileInfoViewModel.FileInfoType.Directory;
+            var book2 = FileInfoViewModel.Dummy;
+            book2.Name = "Book2.zip";
+            book2.FileType = FileInfoViewModel.FileInfoType.Archive;
+            var photo = FileInfoViewModel.Dummy;
+            photo.Name = "photo.jpg";
+            photo.FileType = FileInfoViewModel.FileInfoType.File;
+            viewModel.FileInfoList = new ObservableCollection<FileInfoViewModel> { book1, book2, photo };
+            viewModel.SelectedFileInfo = photo;
+
+            viewModel.SearchText = "book";
+            Assert.Equal(new[] { book1, book2 }, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+            Assert.Same(book1, viewModel.SelectedFileInfo);
+
+            viewModel.SearchText = "ook2";
+            Assert.Same(book2, Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()));
+            Assert.Same(book2, viewModel.SelectedFileInfo);
+
+            viewModel.SearchText = "not-found";
+            Assert.Empty(viewModel.FileInfoListView);
+            Assert.Null(viewModel.SelectedFileInfo);
+            Assert.Equal(3, viewModel.FileInfoList.Count);
+
+            viewModel.ClearSearchCommand.Execute(null);
+            Assert.Equal(new[] { book1, book2, photo }, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+            Assert.Same(book1, viewModel.SelectedFileInfo);
+        }
+
+        [Fact]
+        public void SearchBox_入力が即座に一覧に反映されEscapeで解除できる()
+        {
+            System.Exception failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                MainWindow window = null;
+                try
+                {
+                    window = new MainWindow();
+                    var viewModel = (MainWindowViewModel)window.DataContext;
+                    var book1 = FileInfoViewModel.Dummy;
+                    book1.Name = "book1";
+                    var book2 = FileInfoViewModel.Dummy;
+                    book2.Name = "book2";
+                    viewModel.FileInfoList = new ObservableCollection<FileInfoViewModel> { book1, book2 };
+                    viewModel.SelectedFileInfo = book1;
+                    var search = (System.Windows.Controls.TextBox)window.FindName("SearchBox");
+                    var list = (System.Windows.Controls.DataGrid)window.FindName("FileList");
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                    search.Text = "BOOK2";
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.Equal("BOOK2", viewModel.SearchText);
+                    Assert.Same(book2, Assert.Single(list.Items.Cast<FileInfoViewModel>()));
+                    Assert.Same(book2, list.SelectedItem);
+
+                    search.Text = "missing";
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.Empty(list.Items);
+                    Assert.Null(list.SelectedItem);
+
+                    var escape = new System.Windows.Input.KeyEventArgs(
+                        System.Windows.Input.Keyboard.PrimaryDevice,
+                        System.Windows.Interop.HwndSource.FromHwnd(
+                            new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle()),
+                        0, System.Windows.Input.Key.Escape)
+                    {
+                        RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent
+                    };
+                    search.RaiseEvent(escape);
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.True(escape.Handled);
+                    Assert.Equal("", search.Text);
+                    Assert.Equal(2, list.Items.Count);
+                    Assert.Equal($"Toto {typeof(MainWindowViewModel).Assembly.GetName().Version}", window.Title);
+                }
+                catch (System.Exception ex)
+                {
+                    failure = ex;
+                }
+                finally
+                {
+                    window?.Close();
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            Assert.True(thread.Join(System.TimeSpan.FromSeconds(30)), "検索UIのテストがタイムアウトしました");
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        [Theory]
+        [InlineData("日本語の本", "語の")]
+        [InlineData("book[2]*", "[2]*")]
+        [InlineData("book 2", " ")]
+        public void SearchText_日本語や記号を名前の一部として検索する(string name, string query)
+        {
+            var viewModel = new MainWindowViewModel();
+            var matching = FileInfoViewModel.Dummy;
+            matching.Name = name;
+            var other = FileInfoViewModel.Dummy;
+            other.Name = "other";
+            viewModel.FileInfoList = new ObservableCollection<FileInfoViewModel> { matching, other };
+
+            viewModel.SearchText = query;
+
+            Assert.Same(matching, Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()));
+        }
+
+        [Fact]
+        public void SearchText_ソートと一覧の追加削除後もフィルタを維持する()
+        {
+            var viewModel = new MainWindowViewModel();
+            var book2 = FileInfoViewModel.Dummy;
+            book2.Name = "book2";
+            var book10 = FileInfoViewModel.Dummy;
+            book10.Name = "book10";
+            var other = FileInfoViewModel.Dummy;
+            other.Name = "other";
+            viewModel.FileInfoList = new ObservableCollection<FileInfoViewModel> { book10, other, book2 };
+            viewModel.SearchText = "book";
+            viewModel.SelectedFileInfo = book10;
+
+            viewModel.ExecuteSort("Name", System.ComponentModel.ListSortDirection.Ascending);
+            Assert.Equal(new[] { book2, book10 }, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+            Assert.Same(book10, viewModel.SelectedFileInfo);
+
+            var book3 = FileInfoViewModel.Dummy;
+            book3.Name = "book3";
+            viewModel.FileInfoList.Add(book3);
+            viewModel.FileInfoList.Remove(book2);
+            Assert.Equal(new[] { book10, book3 }, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+
+            viewModel.ClearSearchCommand.Execute(null);
+            Assert.Contains(other, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+            Assert.DoesNotContain(book2, viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+        }
+
+        [Fact]
+        public void SearchText_更新では維持し別フォルダやルートへの移動でクリアする()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "TotoBookTest_Search_" + System.Guid.NewGuid());
+            Directory.CreateDirectory(Path.Combine(tempDir, "book1"));
+            Directory.CreateDirectory(Path.Combine(tempDir, "book2", "child"));
+            Directory.CreateDirectory(Path.Combine(tempDir, "other", "book2"));
+            var viewModel = new MainWindowViewModel();
+
+            try
+            {
+                viewModel.Navigate(new FileInfoViewModel(new DirectoryInfo(tempDir), viewModel));
+                viewModel.SearchText = "book2";
+                Assert.Equal("book2", Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()).Name);
+
+                Directory.CreateDirectory(Path.Combine(tempDir, "book20"));
+                viewModel.RefreshFiles();
+                Assert.Equal("book2", viewModel.SearchText);
+                Assert.Equal(new[] { "book2", "book20" },
+                    viewModel.FileInfoListView.Cast<FileInfoViewModel>().Select(f => f.Name));
+
+                viewModel.Navigate(viewModel.FileInfoList.First(f => f.Name == "book2"));
+                Assert.Equal("", viewModel.SearchText);
+                Assert.Equal("child", Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()).Name);
+
+                viewModel.SearchText = "missing";
+                Assert.Equal(Path.Combine(tempDir, "book2"), viewModel.CurrentFilePath);
+                viewModel.NavigateToParent();
+                Assert.Equal("", viewModel.SearchText);
+                Assert.Equal(4, viewModel.FileInfoListView.Cast<FileInfoViewModel>().Count());
+
+                viewModel.SearchText = "missing";
+                viewModel.NavigateRoots();
+                Assert.Equal("", viewModel.SearchText);
+                Assert.NotEmpty(viewModel.FileInfoListView);
+            }
+            finally
+            {
+                viewModel.NavigateRoots();
+                Directory.Delete(tempDir, true);
+            }
+        }
+
+        [Fact]
+        public void SearchText_アーカイブも絞り込み開くとクリアする()
+        {
+            var viewModel = new MainWindowViewModel();
+            using var archive = new FileInfoViewModel(new FileInfo(TestNestedArchivePath), viewModel);
+            try
+            {
+                viewModel.Navigate(archive);
+                viewModel.SearchText = "NESTED2";
+                var nestedArchive = Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>());
+                Assert.Equal("nested2.zip", nestedArchive.Name);
+
+                viewModel.Navigate(nestedArchive);
+                Assert.Equal("", viewModel.SearchText);
+                Assert.Equal("content", Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()).Name);
+            }
+            finally
+            {
+                viewModel.NavigateRoots();
+            }
+        }
+
+        [Fact]
+        public void DeleteFileListItemCommand_検索中の削除では表示中の項目を選択する()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "TotoBookTest_SearchDelete_" + System.Guid.NewGuid());
+            Directory.CreateDirectory(Path.Combine(tempDir, "book1"));
+            Directory.CreateDirectory(Path.Combine(tempDir, "book2"));
+            Directory.CreateDirectory(Path.Combine(tempDir, "other"));
+            var viewModel = new MainWindowViewModel();
+
+            try
+            {
+                viewModel.Navigate(new FileInfoViewModel(new DirectoryInfo(tempDir), viewModel));
+                viewModel.SearchText = "book";
+                viewModel.DeleteFileListItemCommand(viewModel.SelectedFileInfo, () => true);
+                Assert.Equal("book2", viewModel.SelectedFileInfo.Name);
+
+                viewModel.DeleteFileListItemCommand(viewModel.SelectedFileInfo, () => true);
+                Assert.Empty(viewModel.FileInfoListView);
+                Assert.Null(viewModel.SelectedFileInfo);
+
+                viewModel.ClearSearchCommand.Execute(null);
+                Assert.Equal("other", Assert.Single(viewModel.FileInfoListView.Cast<FileInfoViewModel>()).Name);
+                Assert.Equal("other", viewModel.SelectedFileInfo.Name);
+            }
+            finally
+            {
+                viewModel.NavigateRoots();
+                Directory.Delete(tempDir, true);
+            }
+        }
+
+        [Fact]
         public void Navigate_NestedArchiveをクリック_正しく遷移する()
         {
             var testFilePath = TestNestedArchivePath;

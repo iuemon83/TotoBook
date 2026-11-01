@@ -1,4 +1,5 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -6,6 +7,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -62,9 +64,43 @@ namespace TotoBook.ViewModel
             set
             {
                 _fileInfoList = value;
+                this.fileInfoListView = new ListCollectionView(value)
+                {
+                    Filter = this.MatchesSearch
+                };
                 this.OnPropertyChanged();
+                this.OnPropertyChanged(nameof(this.FileInfoListView));
             }
         }
+
+        private ICollectionView fileInfoListView;
+        public ICollectionView FileInfoListView => this.fileInfoListView ??= new ListCollectionView(this.FileInfoList)
+        {
+            Filter = this.MatchesSearch
+        };
+
+        private string searchText = "";
+        public string SearchText
+        {
+            get => this.searchText;
+            set
+            {
+                if (!this.SetProperty(ref this.searchText, value ?? "")) return;
+
+                this.FileInfoListView.Refresh();
+                if (this.SelectedFileInfo == null || !this.FileInfoListView.Contains(this.SelectedFileInfo))
+                {
+                    this.SelectedFileInfo = this.FileInfoListView.Cast<FileInfoViewModel>().FirstOrDefault();
+                }
+            }
+        }
+
+        public IRelayCommand ClearSearchCommand { get; }
+
+        private bool MatchesSearch(object item)
+            => item is FileInfoViewModel file
+                && (this.SearchText.Length == 0
+                    || file.Name?.Contains(this.SearchText, StringComparison.OrdinalIgnoreCase) == true);
 
         /// <summary>
         /// 選択中のファイルリスト要素
@@ -186,7 +222,7 @@ namespace TotoBook.ViewModel
             }
         }
 
-        public string CurrentFilePath => this.SelectedFileInfo?.FullName ?? "";
+        public string CurrentFilePath => this.SelectedFileInfo?.FullName ?? this.currentDirectory?.FullName ?? "";
 
         public string Title => $"Toto {typeof(MainWindowViewModel).Assembly.GetName().Version}";
 
@@ -195,6 +231,7 @@ namespace TotoBook.ViewModel
         /// </summary>
         public MainWindowViewModel()
         {
+            this.ClearSearchCommand = new RelayCommand(() => this.SearchText = "");
             ApplicationSettings.LoadSettingsFromFile();
 
             this.autoPagerTimer = new AutoPagerTimer(() => this.ToNextScene());
@@ -522,6 +559,12 @@ namespace TotoBook.ViewModel
 
         private void SetCurrentDirectory(FileInfoViewModel dist)
         {
+            if (!string.Equals(this.currentDirectory?.FullName, dist?.FullName, StringComparison.OrdinalIgnoreCase)
+                || this.currentDirectory?.FileType != dist?.FileType)
+            {
+                this.SearchText = "";
+            }
+
             this.autoPagerTimer.Stop();
             this.IsEnabledAutoPager = false;
 
@@ -541,6 +584,7 @@ namespace TotoBook.ViewModel
                 }
             }
             this.currentDirectory = dist;
+            this.OnPropertyChanged(nameof(this.CurrentFilePath));
 
             var children = dist?.GetChildrenForList() ?? this.GetRoots();
             this.RefreshFileList(children);
@@ -695,7 +739,7 @@ namespace TotoBook.ViewModel
             this.RightImageRect = new Rect(this.leftImageRect.Width, 0, rightRectWidth, rectHeight);
             this.RightImageSource = rightImage;
 
-            this.SelectedFileInfo = this.FileInfoList.FirstOrDefault(f => f.Name == rightFile.Name);
+            this.SelectedFileInfo = this.FileInfoListView.Cast<FileInfoViewModel>().FirstOrDefault(f => f.Name == rightFile.Name);
         }
 
         /// <summary>
@@ -732,7 +776,7 @@ namespace TotoBook.ViewModel
             };
 
             this.ExecuteSort(currentSort);
-            this.SelectedFileInfo = this.FileInfoList.FirstOrDefault();
+            this.SelectedFileInfo = this.FileInfoListView.Cast<FileInfoViewModel>().FirstOrDefault();
         }
 
         /// <summary>
@@ -781,7 +825,8 @@ namespace TotoBook.ViewModel
             var fileSystemInfo = file.FileSystemInfo;
             if (fileSystemInfo == null) return;
 
-            var deleteIndex = this.FileInfoList.IndexOf(file);
+            var visibleFiles = this.FileInfoListView.Cast<FileInfoViewModel>().ToArray();
+            var deleteIndex = Array.IndexOf(visibleFiles, file);
             if (deleteIndex < 0) return;
 
             var deleted = false;
@@ -835,17 +880,18 @@ namespace TotoBook.ViewModel
 
             this.FileInfoList.Remove(file);
 
-            if (this.FileInfoList.IsEmpty())
+            visibleFiles = this.FileInfoListView.Cast<FileInfoViewModel>().ToArray();
+            if (visibleFiles.Length == 0)
             {
                 this.SelectedFileInfo = null;
                 return;
             }
 
-            var nextSelectIndex = deleteIndex >= this.FileInfoList.Count
-                ? this.FileInfoList.Count - 1
+            var nextSelectIndex = deleteIndex >= visibleFiles.Length
+                ? visibleFiles.Length - 1
                 : deleteIndex;
 
-            this.SelectedFileInfo = this.FileInfoList[nextSelectIndex];
+            this.SelectedFileInfo = visibleFiles[nextSelectIndex];
         }
 
         /// <summary>
@@ -853,7 +899,7 @@ namespace TotoBook.ViewModel
         /// </summary>
         public void ToggleAutoPager()
         {
-            if (this.SelectedFileInfo.FileType == FileInfoViewModel.FileInfoType.File)
+            if (this.SelectedFileInfo?.FileType == FileInfoViewModel.FileInfoType.File)
             {
                 this.Navigate(this.SelectedFileInfo);
             }

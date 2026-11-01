@@ -2,6 +2,7 @@
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using TotoBook.View;
 using TotoBook.ViewModel;
@@ -206,6 +207,15 @@ namespace TotoBook
         /// <param name="e"></param>
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                this.FocusSearch();
+                e.Handled = true;
+                return;
+            }
+
+            if (Keyboard.FocusedElement is TextBoxBase) return;
+
             e.Handled = true;
 
             switch (e.Key)
@@ -401,6 +411,32 @@ namespace TotoBook
         private void RefreshButton_Click(object sender, RoutedEventArgs e)
         {
             this.ViewModel.RefreshFiles();
+        }
+
+        private void SearchButton_Click(object sender, RoutedEventArgs e)
+        {
+            this.FocusSearch();
+        }
+
+        private void FocusSearch()
+        {
+            if (this.WindowStyle == WindowStyle.None) this.ChangeToNormalScreen();
+            this.SearchBox.Focus();
+            this.SearchBox.SelectAll();
+        }
+
+        private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                this.ViewModel.ClearSearchCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                this.SetFocusFileList();
+                e.Handled = true;
+            }
         }
 
         private void FileList_Sorting(object sender, DataGridSortingEventArgs e)

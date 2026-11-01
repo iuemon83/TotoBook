@@ -61,7 +61,7 @@
             <Button Content="本棚" Width="45" Height="45"></Button>
             <Button Content="メディア" Width="45" Height="45"></Button>
             <Separator />
-            <Button Content="検索" Width="45" Height="45"></Button>
+            <Button Content="検索" Width="45" Height="45" Click="SearchButton_Click" ToolTip="一覧を検索 (Ctrl+F)"></Button>
             <Separator />
         </ToolBar>
         <DockPanel DockPanel.Dock="Top" Name="AddressBar" Height="30">
@@ -85,6 +85,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition />
                     <RowDefinition Height="5" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition />
                 </Grid.RowDefinitions>
                 <TreeView Grid.Row="0" Name="FileTree" ItemsSource="{Binding FileTreeRoot}">
@@ -104,7 +105,17 @@
                     </TreeView.ItemTemplate>
                 </TreeView>
                 <GridSplitter Grid.Row="1" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Center" Focusable="False" ResizeDirection="Rows" />
-                <DataGrid Grid.Row="2" Name="FileList" 
+                <DockPanel Grid.Row="2" Margin="3">
+                    <Label DockPanel.Dock="Left" Target="{Binding ElementName=SearchBox}" Content="検索"/>
+                    <Button DockPanel.Dock="Right" Content="クリア" Margin="3,0,0,0"
+                            Command="{Binding ClearSearchCommand}"/>
+                    <TextBox Name="SearchBox"
+                             Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="表示中のファイル・フォルダ名で絞り込み（部分一致）"
+                             VerticalContentAlignment="Center"
+                             KeyDown="SearchBox_KeyDown"/>
+                </DockPanel>
+                <DataGrid Grid.Row="3" Name="FileList"
                           AutoGenerateColumns="False" IsReadOnly="True"
                           GridLinesVisibility="None"
                           RowHeaderWidth="0"
@@ -117,7 +128,7 @@
                           IsSynchronizedWithCurrentItem="False"
                           SelectionMode="Single"
                           Sorting="FileList_Sorting"
-                          ItemsSource="{Binding FileInfoList}"
+                          ItemsSource="{Binding FileInfoListView}"
                           SelectedItem="{Binding SelectedFileInfo, Mode=TwoWay}"
                           >
                     <DataGrid.Resources>
