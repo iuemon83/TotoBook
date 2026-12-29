@@ -14,7 +14,8 @@ namespace TotoBook_Test
     public class MainWindowViewModel_Test
     {
         private const string TestDataDir = "testdata";
-        private const string TestNestedArchivePath = "testdata/test_nested_archive.zip";
+        // 並列実行される Archive_Test と作成先を分ける。
+        private const string TestNestedArchivePath = "testdata/viewmodel_nested_archive.zip";
 
         public MainWindowViewModel_Test()
         {
@@ -36,7 +37,7 @@ namespace TotoBook_Test
 
         /// <summary>
         /// ネストされたアーカイブのテストファイルを作成します
-        /// 構造: test_nested_archive.zip
+        /// 構造: viewmodel_nested_archive.zip
         ///   - nested1.zip
         ///     - images/
         ///       - test001.jpg
@@ -111,27 +112,60 @@ namespace TotoBook_Test
             var viewModel = new MainWindowViewModel();
 
             // まず親ZIPファイルを開く
-            var parentArchive = new FileInfoViewModel(new FileInfo(testFilePath), viewModel);
+            using var parentArchive = new FileInfoViewModel(new FileInfo(testFilePath), viewModel);
             viewModel.Navigate(parentArchive);
 
-            // FileInfoListに子要素が表示されているはず
-            Assert.NotEmpty(viewModel.FileInfoList);
-
-            // ネストされたZIPファイルを取得
-            var nestedZip = viewModel.FileInfoList.FirstOrDefault(f =>
-                f.FileType == FileInfoViewModel.FileInfoType.NestedArchive);
-            Assert.NotNull(nestedZip);
-
-            // ネストされたZIPファイルに遷移
+            // ネストされたZIP内でも、images だけの階層をスキップする。
+            var nestedZip = viewModel.FileInfoList.Single(f => f.Name == "nested1.zip");
             viewModel.Navigate(nestedZip);
+            Assert.Equal(new[] { "test001.jpg", "test002.jpg" }, viewModel.FileInfoList.Select(f => f.Name));
+            Assert.Equal(2, viewModel.TotalPageCount);
 
-            // ネストされたZIPの中身が表示されているはず
-            Assert.NotEmpty(viewModel.FileInfoList);
+            viewModel.NavigateToParent();
+            Assert.Equal(nestedZip.Name, viewModel.SelectedFileInfo.Name);
+        }
 
-            // ディレクトリが表示されているはず
-            var directory = viewModel.FileInfoList.FirstOrDefault(f =>
-                f.FileType == FileInfoViewModel.FileInfoType.ArchivedDirectory);
-            Assert.NotNull(directory);
+        [Fact]
+        public void Navigate_単一フォルダの階層をスキップして分岐で止まり親に戻れる()
+        {
+            var tempDir = Directory.CreateTempSubdirectory("TotoBookTest_");
+            try
+            {
+                var contentDir = tempDir.CreateSubdirectory("content");
+                var part = contentDir.CreateSubdirectory("book/part");
+                File.WriteAllText(Path.Combine(part.CreateSubdirectory("a").FullName, "001.jpg"), "a");
+                File.WriteAllText(Path.Combine(part.CreateSubdirectory("b").FullName, "002.jpg"), "b");
+                var archivePath = Path.Combine(tempDir.FullName, "archive.zip");
+                ZipFile.CreateFromDirectory(contentDir.FullName, archivePath);
+                var viewModel = new MainWindowViewModel();
+
+                // 通常のディレクトリではスキップしない。
+                viewModel.Navigate(new FileInfoViewModel(contentDir, viewModel));
+                Assert.Equal("book", Assert.Single(viewModel.FileInfoList).Name);
+
+                using var archive = new FileInfoViewModel(new FileInfo(archivePath), viewModel);
+                viewModel.Navigate(archive);
+                Assert.Equal(new[] { "a", "b" }, viewModel.FileInfoList.Select(f => f.Name));
+                viewModel.RefreshFiles();
+                var folder = viewModel.FileInfoList.Single(f => f.Name == "b");
+                viewModel.Navigate(folder);
+                var page = Assert.Single(viewModel.FileInfoList);
+                Assert.Equal(Path.Combine(archivePath, "book", "part", "b", "002.jpg"), page.FullName);
+                using (var reader = new StreamReader(page.GetFileStream()))
+                {
+                    Assert.Equal("b", reader.ReadToEnd());
+                }
+
+                viewModel.NavigateToParent();
+                Assert.Same(folder, viewModel.SelectedFileInfo);
+                viewModel.NavigateToParent();
+                Assert.Equal("archive.zip", viewModel.SelectedFileInfo.Name);
+                using var stream = File.Open(archivePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            finally
+            {
+                tempDir.Delete(true);
+            }
         }
 
         [Fact]
@@ -396,6 +430,7 @@ namespace TotoBook_Test
             var tempDir = Path.Combine(Path.GetTempPath(), "TotoBookTest_LeaveArchive_" + System.Guid.NewGuid());
             var contentDir = Path.Combine(tempDir, "content");
             Directory.CreateDirectory(Path.Combine(contentDir, "images"));
+            File.WriteAllText(Path.Combine(contentDir, "cover.jpg"), "cover");
             File.WriteAllText(Path.Combine(contentDir, "images", "page.jpg"), "test");
             var archivePath = Path.Combine(tempDir, "archive.zip");
             ZipFile.CreateFromDirectory(contentDir, archivePath);
@@ -405,7 +440,9 @@ namespace TotoBook_Test
             try
             {
                 viewModel.Navigate(archiveItem);
-                viewModel.Navigate(Assert.Single(viewModel.FileInfoList));
+                // フォルダとファイルが混在する階層はスキップしない。
+                Assert.Equal(new[] { "cover.jpg", "images" }, viewModel.FileInfoList.Select(f => f.Name));
+                viewModel.Navigate(viewModel.FileInfoList.Single(f => f.Name == "images"));
 
                 if (navigateRoots)
                 {
@@ -474,9 +511,8 @@ namespace TotoBook_Test
             try
             {
                 viewModel.Navigate(archiveItem);
-                var folder = Assert.Single(viewModel.FileInfoList);
-                viewModel.Navigate(folder);
                 var nestedArchive = Assert.Single(viewModel.FileInfoList);
+                Assert.Equal(FileInfoViewModel.FileInfoType.NestedArchive, nestedArchive.FileType);
 
                 for (var i = 0; i < 2; i++)
                 {

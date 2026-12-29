@@ -540,7 +540,8 @@ namespace TotoBook.ViewModel
                     directory.ReleaseArchive();
                 }
             }
-            this.currentDirectory = dist;
+            // スキップした階層に戻ったときも、次の「上へ」でアーカイブの外に出られるようにする。
+            this.currentDirectory = dist?.SkippedFromArchive ?? dist;
 
             var children = dist?.GetChildrenForList() ?? this.GetRoots();
             this.RefreshFileList(children);

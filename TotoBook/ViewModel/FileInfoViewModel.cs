@@ -216,6 +216,11 @@ namespace TotoBook.ViewModel
 
         private readonly FileInfoViewModel[] archiveChildren;
 
+        /// <summary>
+        /// このフォルダをスキップして一覧を表示したアーカイブ。
+        /// </summary>
+        internal FileInfoViewModel SkippedFromArchive { get; private set; }
+
         private FileInfoViewModel()
         {
 
@@ -392,9 +397,7 @@ namespace TotoBook.ViewModel
                         this.currentArchive?.Dispose();
                         this.currentArchive = archive;
 
-                        return children
-                            .Select(item => new FileInfoViewModel(item, mainWindowViewModel, this))
-                            .ToArray();
+                        return this.GetArchiveChildrenForList(children);
                     }
 
                 case FileInfoType.Directory:
@@ -421,14 +424,28 @@ namespace TotoBook.ViewModel
                         this.currentArchive?.Dispose();
                         this.currentArchive = archive;
 
-                        return children
-                            .Select(item => new FileInfoViewModel(item, mainWindowViewModel, this))
-                            .ToArray();
+                        return this.GetArchiveChildrenForList(children);
                     }
 
                 default:
                     return new FileInfoViewModel[0];
             }
+        }
+
+        private FileInfoViewModel[] GetArchiveChildrenForList(IEnumerable<ArchiveItem> children)
+        {
+            var items = children
+                .Select(item => new FileInfoViewModel(item, this.mainWindowViewModel, this))
+                .ToArray();
+
+            // 実際の親子関係とパスを保ったまま、単一のフォルダだけの階層を飛ばす。
+            while (items is [{ FileType: FileInfoType.ArchivedDirectory } folder])
+            {
+                folder.SkippedFromArchive = this;
+                items = folder.archiveChildren;
+            }
+
+            return items;
         }
 
         /// <summary>
